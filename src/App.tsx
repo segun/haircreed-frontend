@@ -19,6 +19,7 @@ import ProductsPage from './pages/ProductsPage';
 import AuditsPage from './pages/AuditsPage';
 import ReceiptsPage from './pages/ReceiptsPage';
 import ReceiptEditorPage from './pages/ReceiptEditorPage';
+import InvoicePage from './pages/InvoicePage';
 import type { LoginResult } from './api/auth';
 import { clearAuthSession, setAuthSession, subscribeToSessionInvalidation } from './api/authSession';
 import { CurrencyProvider } from './context/CurrencyContext';
@@ -106,6 +107,7 @@ function App() {
         <Route path="/view-orders" element={<ViewOrdersPage user={user} onLogout={handleLogout} />} />
         <Route path="/receipts" element={<ReceiptsPage user={user} onLogout={handleLogout} />} />
         <Route path="/receipts/:receiptId" element={<ReceiptEditorPage user={user} onLogout={handleLogout} />} />
+        <Route path="/invoices" element={<InvoicePage user={user} onLogout={handleLogout} />} />
         <Route path="/reports" element={<ReportsPage user={user} onLogout={handleLogout} />} />
         <Route path="/settings" element={<AppSettingsPage user={user} onLogout={handleLogout}/>} />
         <Route path="/user-settings" element={<UserSettingsPage user={user} onLogout={handleLogout} onUserUpdate={handleUserUpdate} />} />
