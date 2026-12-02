@@ -111,6 +111,9 @@ export default function AdminLayout({
   const location = useLocation();
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [isSettingsExpanded, setIsSettingsExpanded] = useState(false);
+  const [isDocumentsExpanded, setIsDocumentsExpanded] = useState(() =>
+    location.pathname.startsWith("/receipts") || location.pathname.startsWith("/invoices") || location.pathname === "/view-invoices"
+  );
   const { data: appSettings } = useApiQuery(
     "admin-layout-settings",
     getCurrentAppSettings,
@@ -125,12 +128,8 @@ export default function AdminLayout({
     { name: "Products", path: "/products", icon: <Package size={20} /> },
     { name: "Point of Sale", path: "/orders", icon: <ShoppingCart size={20} /> },
     { name: "View Orders", path: "/view-orders", icon: <ShoppingCart size={20} /> },
-    ...(user?.role === "ADMIN" || user?.role === "SUPER_ADMIN"
-      ? [{ name: "Invoices", path: "/invoices", icon: <FileText size={20} /> }]
-      : []),
-    ...(user?.role === "SUPER_ADMIN"
-      ? [{ name: "Receipts", path: "/receipts", icon: <ReceiptText size={20} /> }]
-      : []),
+  ];
+  const secondaryNavigation = [
     { name: "Reports", path: "/reports", icon: <BarChart2 size={20} /> },
     {
       name: "Attributes",
@@ -200,7 +199,23 @@ export default function AdminLayout({
               onClick={handleSidebarLinkClick}
             />
           ))}
-          
+          {user.role !== "POS_OPERATOR" && (
+            <div className="space-y-1">
+              <button type="button" onClick={() => setIsDocumentsExpanded(!isDocumentsExpanded)} aria-expanded={isDocumentsExpanded} className="w-full flex items-center justify-between rounded-lg px-4 py-2.5 text-sm font-medium text-zinc-400 hover:bg-zinc-700 hover:text-white">
+                <span className="flex items-center"><FileText size={20} /><span className="ml-3">Receipts &amp; Invoices</span></span>
+                {isDocumentsExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
+              {isDocumentsExpanded && <div className="ml-4 space-y-1 border-l-2 border-zinc-700 pl-2">
+                <SidebarLink icon={<ReceiptText size={18} />} text="Receipts" to="/receipts" active={location.pathname.startsWith("/receipts")} disabled={user.role !== "SUPER_ADMIN"} onClick={handleSidebarLinkClick} />
+                <SidebarLink icon={<FileText size={18} />} text="Invoices" to="/invoices" active={location.pathname === "/invoices"} onClick={handleSidebarLinkClick} />
+                <SidebarLink icon={<FileText size={18} />} text="View Invoices" to="/view-invoices" active={location.pathname === "/view-invoices" || location.pathname.startsWith("/invoices/")} onClick={handleSidebarLinkClick} />
+              </div>}
+            </div>
+          )}
+          {secondaryNavigation.map((item) => (
+            <SidebarLink key={item.name} icon={item.icon} text={item.name} active={location.pathname === item.path} to={item.path} disabled={user.role === "POS_OPERATOR"} onClick={handleSidebarLinkClick} />
+          ))}
+
           {/* Collapsible Settings Section */}
           <div className="space-y-1">
             <button

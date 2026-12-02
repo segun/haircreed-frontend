@@ -1,11 +1,19 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Decimal from "decimal.js-light";
 import { Download, Plus, Trash2 } from "lucide-react";
+import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../components/layouts/AdminLayout";
 import LoadingIndicator from "../components/common/LoadingIndicator";
 import { getCurrentAppSettings } from "../api/databaseReads";
-import { generateInvoice } from "../api/invoices";
+import {
+  downloadInvoice,
+  generateInvoice,
+  getInvoice,
+  updateInvoice,
+  type GenerateInvoiceRequest,
+  type Invoice,
+} from "../api/invoices";
 import { useApiQuery } from "../hooks/useApiQuery";
 import type { Settings, User } from "../types";
 
@@ -75,20 +83,43 @@ function formatMoney(amount: Decimal, currency: string) {
   )}.${fraction}`;
 }
 
-function InvoiceForm({ settings }: { settings: Settings }) {
+function InvoiceForm({
+  settings,
+  invoice,
+  canEdit,
+}: {
+  settings: Settings;
+  invoice?: Invoice;
+  canEdit: boolean;
+}) {
+  const navigate = useNavigate();
+  const [savedInvoice, setSavedInvoice] = useState(invoice);
+  const creationAttempt = useRef<{ payload: string; key: string } | null>(null);
   const [businessName, setBusinessName] = useState(
-    settings.businessName || "HairCreed"
+    invoice?.businessName || settings.businessName || "HairCreed"
   );
   const [businessAddress, setBusinessAddress] = useState(
-    settings.businessAddress || ""
+    invoice?.businessAddress || settings.businessAddress || ""
   );
-  const [customerDetails, setCustomerDetails] = useState("");
-  const [invoiceDate, setInvoiceDate] = useState(today);
-  const [lines, setLines] = useState<InvoiceLine[]>([blankLine()]);
+  const [customerDetails, setCustomerDetails] = useState(
+    invoice?.customerDetails || ""
+  );
+  const [invoiceDate, setInvoiceDate] = useState(invoice?.invoiceDate || today);
+  const [lines, setLines] = useState<InvoiceLine[]>(() =>
+    invoice
+      ? invoice.lineItems.map((line) => ({
+          ...line,
+          id: crypto.randomUUID(),
+          quantity: String(line.quantity),
+          unitPrice: String(line.unitPrice),
+          discountValue: String(line.discountValue),
+        }))
+      : [blankLine()]
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isGenerating, setIsGenerating] = useState(false);
-  const currency = settings.currency?.trim() || "$";
-  const total = lines.reduce((sum, line) => {
+  const currency = invoice?.currency || settings.currency?.trim() || "$";
+  const draftTotal = lines.reduce((sum, line) => {
     const result = calculateLine(line);
     return result && !result.total.isNegative() ? sum.plus(result.total) : sum;
   }, new Decimal(0));
@@ -149,18 +180,30 @@ function InvoiceForm({ settings }: { settings: Settings }) {
     setErrors(next);
     return Object.keys(next).length === 0;
   };
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!validate()) return;
-    setIsGenerating(true);
-    try {
-      await generateInvoice({
-        invoiceDate,
-        businessName: businessName.trim(),
-        businessAddress: businessAddress.trim(),
-        customerDetails: customerDetails.trim(),
-        currency,
-        lineItems: lines.map(
+  const makeRequest = (): GenerateInvoiceRequest => ({
+    invoiceDate,
+    businessName: businessName.trim(),
+    businessAddress: businessAddress.trim(),
+    customerDetails: customerDetails.trim(),
+    currency,
+    lineItems: lines.map(
+      ({ description, quantity, unitPrice, discountType, discountValue }) => ({
+        description: description.trim(),
+        quantity: Number(quantity),
+        unitPrice: Number(unitPrice),
+        discountType,
+        discountValue: Number(discountValue),
+      })
+    ),
+  });
+  const savedRequest = savedInvoice
+    ? {
+        invoiceDate: savedInvoice.invoiceDate,
+        businessName: savedInvoice.businessName,
+        businessAddress: savedInvoice.businessAddress,
+        customerDetails: savedInvoice.customerDetails || "",
+        currency: savedInvoice.currency,
+        lineItems: savedInvoice.lineItems.map(
           ({
             description,
             quantity,
@@ -168,18 +211,84 @@ function InvoiceForm({ settings }: { settings: Settings }) {
             discountType,
             discountValue,
           }) => ({
-            description: description.trim(),
-            quantity: Number(quantity),
-            unitPrice: Number(unitPrice),
+            description,
+            quantity,
+            unitPrice,
             discountType,
-            discountValue: Number(discountValue),
+            discountValue,
           })
         ),
-      });
+      }
+    : undefined;
+  const hasChanges = Boolean(
+    savedRequest &&
+      JSON.stringify(makeRequest()) !== JSON.stringify(savedRequest)
+  );
+  const total =
+    savedInvoice && !hasChanges
+      ? new Decimal(savedInvoice.totalAmount)
+      : draftTotal;
+
+  const saveChanges = async (request: GenerateInvoiceRequest) => {
+    if (!savedInvoice) throw new Error("Invoice not found");
+    const updated = await updateInvoice(
+      savedInvoice.id,
+      request,
+      savedInvoice.version
+    );
+    setSavedInvoice(updated);
+    return updated;
+  };
+  const handleSave = async () => {
+    if (!canEdit || !savedInvoice || !validate()) return;
+    setIsGenerating(true);
+    try {
+      await saveChanges(makeRequest());
+      toast.success("Invoice changes saved");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to save invoice"
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!validate()) return;
+    setIsGenerating(true);
+    let changesSaved = false;
+    try {
+      const request = makeRequest();
+      if (savedInvoice) {
+        let version = savedInvoice.version;
+        if (canEdit && hasChanges) {
+          const updated = await saveChanges(request);
+          version = updated.version;
+          changesSaved = true;
+        }
+        await downloadInvoice(savedInvoice.id, version);
+      } else {
+        const payload = JSON.stringify(request);
+        if (
+          !creationAttempt.current ||
+          creationAttempt.current.payload !== payload
+        ) {
+          creationAttempt.current = { payload, key: crypto.randomUUID() };
+        }
+        const id = await generateInvoice(request, creationAttempt.current.key);
+        navigate(`/invoices/${id}`, { replace: true });
+      }
       toast.success("Invoice downloaded");
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to generate invoice"
+        changesSaved
+          ? `Changes saved, but the download failed: ${
+              error instanceof Error ? error.message : "please try again."
+            }`
+          : error instanceof Error
+          ? error.message
+          : "Failed to generate invoice"
       );
     } finally {
       setIsGenerating(false);
@@ -189,9 +298,17 @@ function InvoiceForm({ settings }: { settings: Settings }) {
   return (
     <form onSubmit={handleSubmit} noValidate className="mx-auto max-w-6xl">
       <div className="mb-5">
-        <h1 className="text-2xl font-semibold text-zinc-900">Create invoice</h1>
+        <h1 className="text-2xl font-semibold text-zinc-900">
+          {savedInvoice
+            ? `Invoice ${savedInvoice.invoiceNumber}`
+            : "Create invoice"}
+        </h1>
         <p className="mt-1 text-sm text-zinc-600">
-          Invoices are not saved. Download a copy to keep it.
+          {savedInvoice
+            ? canEdit
+              ? "Edit the invoice or download it again."
+              : "View and download this invoice."
+            : "The invoice will be saved when you generate it."}
         </p>
       </div>
       <div className="border border-zinc-300 bg-white shadow-sm">
@@ -205,6 +322,7 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                 id="invoice-business"
                 value={businessName}
                 maxLength={120}
+                readOnly={!canEdit || isGenerating}
                 onChange={(event) => setBusinessName(event.target.value)}
                 className={inputClass}
               />
@@ -222,6 +340,7 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                 id="invoice-address"
                 rows={3}
                 maxLength={500}
+                readOnly={!canEdit || isGenerating}
                 value={businessAddress}
                 onChange={(event) => setBusinessAddress(event.target.value)}
                 className={inputClass}
@@ -241,9 +360,12 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                 id="invoice-customer"
                 rows={4}
                 maxLength={1000}
+                readOnly={!canEdit || isGenerating}
                 value={customerDetails}
                 onChange={(event) => setCustomerDetails(event.target.value)}
-                placeholder="Name, phone number, address or other details"
+                placeholder={
+                  "Name on the first line\nPhone number, address or other details"
+                }
                 className={inputClass}
               />
             </div>
@@ -255,6 +377,7 @@ function InvoiceForm({ settings }: { settings: Settings }) {
             <input
               id="invoice-date"
               type="date"
+              readOnly={!canEdit || isGenerating}
               value={invoiceDate}
               onChange={(event) => setInvoiceDate(event.target.value)}
               className={inputClass}
@@ -263,7 +386,9 @@ function InvoiceForm({ settings }: { settings: Settings }) {
               <p className="mt-1 text-sm text-red-600">{errors.invoiceDate}</p>
             )}
             <p className="mt-4 text-sm text-zinc-500">
-              An invoice number is created when you download.
+              {savedInvoice
+                ? `Invoice number: ${savedInvoice.invoiceNumber}`
+                : "An invoice number is created when you generate the invoice."}
             </p>
           </div>
         </div>
@@ -271,6 +396,10 @@ function InvoiceForm({ settings }: { settings: Settings }) {
           <div className="space-y-5">
             {lines.map((line, index) => {
               const result = calculateLine(line);
+              const displayedTotal =
+                savedInvoice && !hasChanges && savedInvoice.lineAmounts?.[index]
+                  ? new Decimal(savedInvoice.lineAmounts[index].lineTotal)
+                  : result?.total;
               return (
                 <section
                   key={line.id}
@@ -280,14 +409,17 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                     <h2 className="text-sm font-semibold text-zinc-900">
                       Item {index + 1}
                     </h2>
-                    <button
-                      type="button"
-                      onClick={() => removeLine(line.id)}
-                      aria-label={`Remove item ${index + 1}`}
-                      className="rounded p-2 text-zinc-500 hover:bg-red-50 hover:text-red-700"
-                    >
-                      <Trash2 size={17} />
-                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        disabled={isGenerating}
+                        onClick={() => removeLine(line.id)}
+                        aria-label={`Remove item ${index + 1}`}
+                        className="rounded p-2 text-zinc-500 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 size={17} />
+                      </button>
+                    )}
                   </div>
                   <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_110px_150px_190px]">
                     <div>
@@ -301,6 +433,7 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                         id={`description-${line.id}`}
                         rows={2}
                         maxLength={500}
+                        readOnly={!canEdit || isGenerating}
                         value={line.description}
                         onChange={(event) =>
                           updateLine(line.id, {
@@ -325,6 +458,7 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                       <input
                         id={`quantity-${line.id}`}
                         type="number"
+                        readOnly={!canEdit || isGenerating}
                         min="0.01"
                         max="100000"
                         step="0.01"
@@ -345,6 +479,7 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                       <input
                         id={`price-${line.id}`}
                         type="number"
+                        readOnly={!canEdit || isGenerating}
                         min="0"
                         max="100000000"
                         step="0.01"
@@ -364,6 +499,7 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                       </label>
                       <div className="mt-1 flex">
                         <select
+                          disabled={!canEdit || isGenerating}
                           aria-label={`Item ${index + 1} discount type`}
                           value={line.discountType}
                           onChange={(event) =>
@@ -380,6 +516,7 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                         <input
                           id={`discount-${line.id}`}
                           type="number"
+                          readOnly={!canEdit || isGenerating}
                           min="0"
                           step="0.01"
                           value={line.discountValue}
@@ -400,22 +537,37 @@ function InvoiceForm({ settings }: { settings: Settings }) {
                   )}
                   <p className="mt-3 text-right text-sm font-medium text-zinc-700">
                     Item total:{" "}
-                    {result && !result.total.isNegative()
-                      ? formatMoney(result.total, currency)
+                    {displayedTotal && !displayedTotal.isNegative()
+                      ? formatMoney(displayedTotal, currency)
                       : "—"}
                   </p>
                 </section>
               );
             })}
           </div>
-          <button
-            type="button"
-            disabled={lines.length >= 100}
-            onClick={() => setLines((current) => [...current, blankLine()])}
-            className="mt-4 inline-flex items-center gap-2 rounded border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
-          >
-            <Plus size={17} /> Add item
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              disabled={lines.length >= 100 || isGenerating}
+              onClick={() => setLines((current) => [...current, blankLine()])}
+              className="mt-4 inline-flex items-center gap-2 rounded border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+            >
+              <Plus size={17} /> Add item
+            </button>
+          )}
+          {savedInvoice && (
+            <section className="mt-8 border-t border-zinc-200 pt-6 text-sm text-zinc-700">
+              <h2 className="mb-2 text-xs font-semibold uppercase text-zinc-500">
+                Payment details
+              </h2>
+              <p className="whitespace-pre-line">
+                {savedInvoice.paymentDetails}
+              </p>
+              <p className="mt-4 whitespace-pre-line">
+                {savedInvoice.paymentNote}
+              </p>
+            </section>
+          )}
           <div className="mt-8 flex justify-end border-t border-zinc-300 pt-6">
             <div className="w-full max-w-sm">
               <div className="flex items-center justify-between text-xl font-semibold text-zinc-900">
@@ -425,13 +577,29 @@ function InvoiceForm({ settings }: { settings: Settings }) {
               {errors.lines && (
                 <p className="mt-2 text-sm text-red-600">{errors.lines}</p>
               )}
+              {savedInvoice && canEdit && (
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={isGenerating || !hasChanges}
+                  className="mt-6 w-full rounded border border-zinc-300 px-5 py-3 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                >
+                  Save changes
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={isGenerating}
                 className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded bg-zinc-900 px-5 py-3 text-sm font-semibold text-white hover:bg-black disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Download size={18} />{" "}
-                {isGenerating ? "Generating..." : "Generate & download invoice"}
+                {isGenerating
+                  ? "Please wait..."
+                  : savedInvoice
+                  ? hasChanges && canEdit
+                    ? "Save & generate invoice"
+                    : "Generate & download invoice"
+                  : "Generate & download invoice"}
               </button>
             </div>
           </div>
@@ -442,10 +610,22 @@ function InvoiceForm({ settings }: { settings: Settings }) {
 }
 
 export default function InvoicePage({ user, onLogout }: InvoicePageProps) {
+  const { invoiceId } = useParams();
   const canAccess = user.role === "ADMIN" || user.role === "SUPER_ADMIN";
   const { data, isLoading, error } = useApiQuery(
-    "invoice-settings",
-    getCurrentAppSettings,
+    `invoice-form:${invoiceId || "new"}`,
+    async (signal) =>
+      invoiceId
+        ? {
+            loadedId: invoiceId,
+            invoice: await getInvoice(invoiceId, signal),
+            settings: {} as Settings,
+          }
+        : {
+            loadedId: "new",
+            invoice: undefined,
+            settings: (await getCurrentAppSettings(signal)).settings,
+          },
     canAccess
   );
   return (
@@ -458,14 +638,20 @@ export default function InvoicePage({ user, onLogout }: InvoicePageProps) {
         <div className="rounded bg-white p-6 text-sm text-zinc-600">
           You do not have permission to create invoices.
         </div>
-      ) : isLoading ? (
+      ) : isLoading || (data && data.loadedId !== (invoiceId || "new")) ? (
         <LoadingIndicator />
       ) : error || !data ? (
         <div className="rounded bg-white p-6 text-sm text-red-600">
-          Could not load business settings. Please try again.
+          {error?.message ||
+            "Could not load invoice details. Please try again."}
         </div>
       ) : (
-        <InvoiceForm settings={data.settings} />
+        <InvoiceForm
+          key={invoiceId || "new"}
+          settings={data.settings}
+          invoice={data.invoice}
+          canEdit={!invoiceId || user.role === "SUPER_ADMIN"}
+        />
       )}
     </AdminLayout>
   );
