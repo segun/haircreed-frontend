@@ -69,6 +69,7 @@ export type Settings = {
     vatRate: number;
     businessName?: string;
   businessAddress?: string;
+  businessEmail?: string;
     businessLogo?: string;
     currency?: string;
 }

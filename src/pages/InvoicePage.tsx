@@ -16,6 +16,10 @@ import {
 } from "../api/invoices";
 import { useApiQuery } from "../hooks/useApiQuery";
 import type { Settings, User } from "../types";
+import {
+  addressWithBusinessEmail,
+  DEFAULT_BUSINESS_EMAIL,
+} from "../utils/businessContact";
 
 type InvoicePageProps = { user: User; onLogout: () => void };
 type InvoiceLine = {
@@ -99,7 +103,12 @@ function InvoiceForm({
     invoice?.businessName || settings.businessName || "HairCreed"
   );
   const [businessAddress, setBusinessAddress] = useState(
-    invoice?.businessAddress || settings.businessAddress || ""
+    addressWithBusinessEmail(
+      invoice?.businessAddress || settings.businessAddress || "",
+      invoice
+        ? DEFAULT_BUSINESS_EMAIL
+        : settings.businessEmail || DEFAULT_BUSINESS_EMAIL
+    )
   );
   const [customerDetails, setCustomerDetails] = useState(
     invoice?.customerDetails || ""
@@ -183,7 +192,12 @@ function InvoiceForm({
   const makeRequest = (): GenerateInvoiceRequest => ({
     invoiceDate,
     businessName: businessName.trim(),
-    businessAddress: businessAddress.trim(),
+    businessAddress: addressWithBusinessEmail(
+      businessAddress,
+      invoice
+        ? DEFAULT_BUSINESS_EMAIL
+        : settings.businessEmail || DEFAULT_BUSINESS_EMAIL
+    ),
     customerDetails: customerDetails.trim(),
     currency,
     lineItems: lines.map(
@@ -200,7 +214,7 @@ function InvoiceForm({
     ? {
         invoiceDate: savedInvoice.invoiceDate,
         businessName: savedInvoice.businessName,
-        businessAddress: savedInvoice.businessAddress,
+        businessAddress: addressWithBusinessEmail(savedInvoice.businessAddress),
         customerDetails: savedInvoice.customerDetails || "",
         currency: savedInvoice.currency,
         lineItems: savedInvoice.lineItems.map(
@@ -338,8 +352,8 @@ function InvoiceForm({
               </label>
               <textarea
                 id="invoice-address"
-                rows={3}
-                maxLength={500}
+                rows={8}
+                maxLength={750}
                 readOnly={!canEdit || isGenerating}
                 value={businessAddress}
                 onChange={(event) => setBusinessAddress(event.target.value)}

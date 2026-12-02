@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../components/layouts/AdminLayout";
@@ -18,6 +18,7 @@ import type {
   Settings,
   User,
 } from "../types";
+import { DEFAULT_BUSINESS_EMAIL } from "../utils/businessContact";
 
 type ReceiptEditorPageProps = {
   user: User;
@@ -36,8 +37,13 @@ export default function ReceiptEditorPage({
   const location = useLocation();
   const locationReceipt = (location.state as LocationState | null)?.receipt;
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const savedSettingsRef = useRef<Settings | null>(null);
 
-  const { data, isLoading, error, refetch } = useApiQuery(
+  useEffect(() => {
+    savedSettingsRef.current = null;
+  }, [receiptId]);
+
+  const { data, isLoading, error } = useApiQuery(
     `receipt-editor:${receiptId}`,
     async (signal) => {
       const [receipt, customers, appSettings] = await Promise.all([
@@ -75,14 +81,19 @@ export default function ReceiptEditorPage({
   const handleSaveFrom = async (profile: {
     businessName: string;
     businessAddress: string;
+    businessEmail?: string;
   }) => {
     if (!appSettings) {
       throw new Error("App settings must be created before editing From details.");
     }
 
     try {
-      await updateAppSettings(appSettings.id, { ...settings, ...profile });
-      refetch();
+      const nextSettings = {
+        ...(savedSettingsRef.current || settings),
+        ...profile,
+      };
+      await updateAppSettings(appSettings.id, nextSettings);
+      savedSettingsRef.current = nextSettings;
       toast.success("From details saved");
     } catch (saveError) {
       toast.error(
@@ -139,6 +150,7 @@ export default function ReceiptEditorPage({
           customers={customers}
           defaultBusinessName={settings.businessName || ""}
           defaultBusinessAddress={settings.businessAddress || ""}
+          defaultBusinessEmail={settings.businessEmail || DEFAULT_BUSINESS_EMAIL}
           isSubmitting={isSubmitting}
           onSaveFrom={handleSaveFrom}
           onSubmit={handleSubmit}

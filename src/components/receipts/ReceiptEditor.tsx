@@ -7,6 +7,10 @@ import type {
   SendReceiptRequest,
 } from "../../types";
 import { useCurrency } from "../../context/CurrencyContext";
+import {
+  addressWithBusinessEmail,
+  splitBusinessAddress,
+} from "../../utils/businessContact";
 
 type DiscountMode = "amount" | "percentage";
 
@@ -39,13 +43,16 @@ type FromProfile = {
   businessAddress: string;
 };
 
+type SavedFromProfile = FromProfile & { businessEmail?: string };
+
 type ReceiptEditorProps = {
   receipt: Receipt;
   customers: Customer[];
   defaultBusinessName: string;
   defaultBusinessAddress: string;
+  defaultBusinessEmail: string;
   isSubmitting: boolean;
-  onSaveFrom: (profile: FromProfile) => Promise<void>;
+  onSaveFrom: (profile: SavedFromProfile) => Promise<void>;
   onSubmit: (request: SendReceiptRequest) => Promise<void>;
 };
 
@@ -54,6 +61,7 @@ export default function ReceiptEditor({
   customers,
   defaultBusinessName,
   defaultBusinessAddress,
+  defaultBusinessEmail,
   isSubmitting,
   onSaveFrom,
   onSubmit,
@@ -61,6 +69,9 @@ export default function ReceiptEditor({
   const { currency, formatCurrency } = useCurrency();
   const [businessName, setBusinessName] = useState("");
   const [businessAddress, setBusinessAddress] = useState("");
+  const [configuredBusinessEmail, setConfiguredBusinessEmail] = useState(
+    defaultBusinessEmail,
+  );
   const [customerId, setCustomerId] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
   const [isEditingTo, setIsEditingTo] = useState(false);
@@ -89,7 +100,10 @@ export default function ReceiptEditor({
         : defaultBusinessAddress;
 
     setBusinessName(initialBusinessName || "");
-    setBusinessAddress(initialBusinessAddress || "");
+    setBusinessAddress(
+      addressWithBusinessEmail(initialBusinessAddress || "", defaultBusinessEmail),
+    );
+    setConfiguredBusinessEmail(defaultBusinessEmail);
     const initialCustomerId =
       receipt.customerId ||
       receipt.customer?.id ||
@@ -120,7 +134,7 @@ export default function ReceiptEditor({
         : [createBlankLine()],
     );
     setErrors({});
-  }, [receipt, customers, defaultBusinessName, defaultBusinessAddress]);
+  }, [receipt, customers, defaultBusinessName, defaultBusinessAddress, defaultBusinessEmail]);
 
   useEffect(() => {
     if (isEditingTo) {
@@ -252,7 +266,10 @@ export default function ReceiptEditor({
         userId: "",
         receiptDate: dateInputToTimestamp(receiptDate),
         businessName: businessName.trim(),
-        businessAddress: businessAddress.trim(),
+        businessAddress: addressWithBusinessEmail(
+          businessAddress,
+          configuredBusinessEmail,
+        ),
         customerId,
         recipientEmail: recipientEmail.trim(),
         currency,
@@ -278,7 +295,11 @@ export default function ReceiptEditor({
   };
 
   const saveFromProfile = async () => {
-    if (!fromDraft.businessName.trim() || !fromDraft.businessAddress.trim()) {
+    const address = splitBusinessAddress(
+      fromDraft.businessAddress,
+      configuredBusinessEmail,
+    );
+    if (!fromDraft.businessName.trim() || !address.businessAddress) {
       setErrors((current) => ({
         ...current,
         fromProfile: "Business name and address are required.",
@@ -288,13 +309,23 @@ export default function ReceiptEditor({
 
     setIsSavingFrom(true);
     try {
+      const previousEmail = splitBusinessAddress(
+        businessAddress,
+        configuredBusinessEmail,
+      ).businessEmail;
       const profile = {
         businessName: fromDraft.businessName.trim(),
-        businessAddress: fromDraft.businessAddress.trim(),
+        businessAddress: address.businessAddress,
+        ...(address.businessEmail.toLowerCase() !== previousEmail.toLowerCase()
+          ? { businessEmail: address.businessEmail }
+          : {}),
       };
       await onSaveFrom(profile);
+      if (profile.businessEmail) setConfiguredBusinessEmail(profile.businessEmail);
       setBusinessName(profile.businessName);
-      setBusinessAddress(profile.businessAddress);
+      setBusinessAddress(
+        addressWithBusinessEmail(profile.businessAddress, address.businessEmail),
+      );
       setIsEditingFrom(false);
       setErrors((current) => ({ ...current, fromProfile: "" }));
     } catch {
@@ -638,7 +669,7 @@ export default function ReceiptEditor({
                 </label>
                 <textarea
                   id="from-business-address"
-                  rows={5}
+                  rows={8}
                   value={fromDraft.businessAddress}
                   onChange={(event) =>
                     setFromDraft((current) => ({

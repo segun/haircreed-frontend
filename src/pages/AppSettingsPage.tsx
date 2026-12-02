@@ -6,6 +6,7 @@ import { getCurrentAppSettings } from "../api/databaseReads";
 import { useApiQuery } from "../hooks/useApiQuery";
 import type { Settings } from "../types";
 import AdminLayout from '../components/layouts/AdminLayout';
+import { DEFAULT_BUSINESS_EMAIL } from '../utils/businessContact';
 
 const AppSettingsPage: React.FC<any> = ({ user, onLogout }) => {
   const { data: appSettings, isLoading, error, refetch } = useApiQuery(
@@ -14,18 +15,34 @@ const AppSettingsPage: React.FC<any> = ({ user, onLogout }) => {
     user.role === "SUPER_ADMIN",
   );
 
-  const [settings, setSettings] = useState<Settings>({ vatRate: 0, businessName: '', businessAddress: '', businessLogo: '', currency: '$' });
+  const [settings, setSettings] = useState<Settings>({
+    vatRate: 0,
+    businessName: '',
+    businessAddress: '',
+    businessEmail: DEFAULT_BUSINESS_EMAIL,
+    businessLogo: '',
+    currency: '$',
+  });
 
   useEffect(() => {
     if (appSettings) {
-      setSettings(appSettings.settings);
+      setSettings({
+        ...appSettings.settings,
+        businessEmail: appSettings.settings.businessEmail || DEFAULT_BUSINESS_EMAIL,
+      });
     }
   }, [appSettings]);
 
   const handleSave = async () => {
+    const businessEmail = settings.businessEmail?.trim() || '';
+    if (!/^\S+@\S+\.\S+$/.test(businessEmail)) {
+      toast.error('Enter a valid business email address.');
+      return;
+    }
+    const values = { ...settings, businessEmail };
     const promise = appSettings
-      ? updateAppSettings(appSettings.id, settings)
-      : createAppSettings(settings);
+      ? updateAppSettings(appSettings.id, values)
+      : createAppSettings(values);
 
     try {
       await toast.promise(promise, {
@@ -103,6 +120,19 @@ const AppSettingsPage: React.FC<any> = ({ user, onLogout }) => {
               name="businessAddress"
               rows={4}
               value={settings.businessAddress ?? ''}
+              onChange={handleChange}
+              className="mt-1 block w-full px-3 py-2 border border-zinc-300 rounded-md shadow-sm focus:outline-none focus:ring-zinc-500 focus:border-zinc-500 sm:text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="businessEmail" className="block text-sm font-medium text-zinc-700">
+              Business Email
+            </label>
+            <input
+              type="email"
+              id="businessEmail"
+              name="businessEmail"
+              value={settings.businessEmail ?? DEFAULT_BUSINESS_EMAIL}
               onChange={handleChange}
               className="mt-1 block w-full px-3 py-2 border border-zinc-300 rounded-md shadow-sm focus:outline-none focus:ring-zinc-500 focus:border-zinc-500 sm:text-sm"
             />
