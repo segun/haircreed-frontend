@@ -13,6 +13,21 @@ type LoginApiResponse = User & {
   expiresIn: number;
 };
 
+type LoginErrorDetails = {
+  code?: "INVALID_CREDENTIALS" | "LOGIN_COOLDOWN" | "ACCOUNT_LOCKED";
+  remainingAttempts?: number;
+  retryAfterSeconds?: number;
+};
+
+export class LoginError extends Error {
+  readonly details: LoginErrorDetails;
+
+  constructor(message: string, details: LoginErrorDetails) {
+    super(message);
+    this.details = details;
+  }
+}
+
 export const login = async (username: string, password: string): Promise<LoginResult> => {
   const response = await fetch(BASE_URL, {
     method: "POST",
@@ -23,8 +38,8 @@ export const login = async (username: string, password: string): Promise<LoginRe
   });
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw new Error(errorData.message || `Error: ${response.statusText}`);
+    const errorData = await response.json().catch(() => null);
+    throw new LoginError(errorData?.message || "Unable to sign in. Please try again.", errorData ?? {});
   }
 
   const data = await response.json() as LoginApiResponse;
